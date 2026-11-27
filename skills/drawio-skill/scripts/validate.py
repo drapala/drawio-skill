@@ -38,6 +38,7 @@ skipped with a warning — this skill always writes uncompressed XML.
 
 Usage: python3 validate.py <file.drawio> [--strict] [--json]
 """
+
 import argparse
 import json
 import sys
@@ -48,8 +49,13 @@ RESERVED = {"0", "1"}
 
 def diag(code, severity, subject, message, fix):
     """One structured finding: stable code, the cell(s) it is about, prose, fix."""
-    return {"code": code, "severity": severity, "subject": subject,
-            "message": message, "fix": fix}
+    return {
+        "code": code,
+        "severity": severity,
+        "subject": subject,
+        "message": message,
+        "fix": fix,
+    }
 
 
 def rect(cell):
@@ -64,8 +70,12 @@ def rect(cell):
     if g is None:
         return None
     try:
-        return (float(g.get("x", "0")), float(g.get("y", "0")),
-                float(g.get("width", "nan")), float(g.get("height", "nan")))
+        return (
+            float(g.get("x", "0")),
+            float(g.get("y", "0")),
+            float(g.get("width", "nan")),
+            float(g.get("height", "nan")),
+        )
     except ValueError:
         return None
 
@@ -94,6 +104,7 @@ def overlap(a, b):
 # These helpers reason about edge paths. They only apply to edges with explicit
 # waypoints (the route is otherwise computed by draw.io at render time and not
 # stored in the XML), so the checks never guess an auto-routed path.
+
 
 def style_num(style, key):
     """Return float value of ``key=`` in a draw.io style string, or None."""
@@ -145,8 +156,10 @@ def endpoint(edge, end, by_id):
     style = edge.get("style") or ""
     fx = style_num(style, "exitX" if end == "source" else "entryX")
     fy = style_num(style, "exitY" if end == "source" else "entryY")
-    return (x + (fx if fx is not None else 0.5) * w,
-            y + (fy if fy is not None else 0.5) * h)
+    return (
+        x + (fx if fx is not None else 0.5) * w,
+        y + (fy if fy is not None else 0.5) * h,
+    )
 
 
 def edge_waypoints(edge):
@@ -229,38 +242,61 @@ def routes_cross(pa, pb):
 def geometry_warnings(cells, ids, parents):
     """Edge-through-vertex and edge-crossing warnings for waypointed edges."""
     warns = []
-    routed = []          # (edge_id, polyline, {source, target})
+    routed = []  # (edge_id, polyline, {source, target})
     for c in cells:
         if c.get("edge") == "1":
             pts = edge_route(c, ids)
             if pts:
-                routed.append((c.get("id"), pts,
-                               {c.get("source"), c.get("target")}))
+                routed.append((c.get("id"), pts, {c.get("source"), c.get("target")}))
     # Edge routes through an unrelated leaf vertex (containers wrap children, so
     # an edge legitimately traverses them — restrict to leaves, as overlap does).
-    leaves = [(c.get("id"), abs_rect(c, ids)) for c in cells
-              if c.get("vertex") == "1" and c.get("id") not in parents
-              and not is_edge_label(c)]
+    leaves = [
+        (c.get("id"), abs_rect(c, ids))
+        for c in cells
+        if c.get("vertex") == "1"
+        and c.get("id") not in parents
+        and not is_edge_label(c)
+    ]
     leaves = [(vid, box) for vid, box in leaves if box]
     for eid, pts, ends in routed:
         for vid, box in leaves:
             if vid not in ends and route_hits_rect(pts, box):
-                warns.append(diag(
-                    "W-EDGE-THROUGH-VERTEX", "warning", eid,
-                    f"edge {eid!r} routes through vertex {vid!r}",
-                    "add waypoints (<Array as=\"points\">) so the route goes "
-                    "around the vertex"))
+                warns.append(
+                    diag(
+                        "W-EDGE-THROUGH-VERTEX",
+                        "warning",
+                        eid,
+                        f"edge {eid!r} routes through vertex {vid!r}",
+                        'add waypoints (<Array as="points">) so the route goes '
+                        "around the vertex",
+                    )
+                )
     # Edge-edge crossings (both routes known).
     for i in range(len(routed)):
         for j in range(i + 1, len(routed)):
             (ia, pa, _), (ib, pb, _) = routed[i], routed[j]
             if routes_cross(pa, pb):
-                warns.append(diag(
-                    "W-EDGE-CROSS", "warning", f"{ia},{ib}",
-                    f"edges {ia!r} and {ib!r} cross",
-                    "add waypoints to one edge or reroute it so the paths "
-                    "do not cross"))
+                warns.append(
+                    diag(
+                        "W-EDGE-CROSS",
+                        "warning",
+                        f"{ia},{ib}",
+                        f"edges {ia!r} and {ib!r} cross",
+                        "add waypoints to one edge or reroute it so the paths "
+                        "do not cross",
+                    )
+                )
     return warns
+
+
+RESERVED_IDS = frozenset("""
+at concat constructor entries every fill filter find findIndex flat forEach
+hasOwnProperty includes indexOf isPrototypeOf join keys lastIndexOf length map
+pop push reduce reverse shift slice some sort splice toString unshift valueOf values
+""".split())
+"""Cell ids the drawio CLI cannot export. It keys cells by id, so a name that an
+object or array already carries resolves to the built-in member. Measured against
+drawio 26.x: 33 of 37 candidates fail, each with a bare "Export failed"."""
 
 
 def check_page(diagram):
@@ -269,19 +305,31 @@ def check_page(diagram):
     model = diagram.find("mxGraphModel")
     if model is None:
         if (diagram.text or "").strip():
-            return [], [diag("W-COMPRESSED", "warning", name,
-                             f"page {name!r}: compressed, skipped (cannot lint)",
-                             "save the page as uncompressed XML (this skill "
-                             "always writes uncompressed)")]
-        return [diag("E-PAGE-MODEL", "error", name,
-                     f"page {name!r}: no <mxGraphModel>",
-                     "regenerate the file with this skill's writers")], []
+            return [], [
+                diag(
+                    "W-COMPRESSED",
+                    "warning",
+                    name,
+                    f"page {name!r}: compressed, skipped (cannot lint)",
+                    "save the page as uncompressed XML (this skill "
+                    "always writes uncompressed)",
+                )
+            ]
+        return [
+            diag(
+                "E-PAGE-MODEL",
+                "error",
+                name,
+                f"page {name!r}: no <mxGraphModel>",
+                "regenerate the file with this skill's writers",
+            )
+        ], []
     root = model.find("root")
     # Normalize UserObject/object wrappers (used for links & metadata): the id
     # lives on the wrapper, geometry/style on the inner mxCell — fold the two
     # into one cell so edges referencing the wrapper id resolve.
     cells = []
-    for child in (root if root is not None else []):
+    for child in root if root is not None else []:
         if child.tag == "mxCell":
             cells.append(child)
         elif child.tag in ("UserObject", "object"):
@@ -294,63 +342,120 @@ def check_page(diagram):
     for c in cells:
         cid = c.get("id")
         if cid in ids:
-            errors.append(diag("E-DUP-ID", "error", cid,
-                               f"duplicate id {cid!r}",
-                               "give each cell a unique id"))
+            errors.append(
+                diag(
+                    "E-DUP-ID",
+                    "error",
+                    cid,
+                    f"duplicate id {cid!r}",
+                    "give each cell a unique id",
+                )
+            )
         ids[cid] = c
-    parents = {c.get("parent") for c in cells}            # ids that have children
+        if cid in RESERVED_IDS:
+            errors.append(
+                diag(
+                    "E-RESERVED-ID",
+                    "error",
+                    cid,
+                    f"id {cid!r} is a JS object or array member name",
+                    "rename the cell: the drawio CLI keys cells by id and "
+                    "exits 1 with a bare 'Export failed'",
+                )
+            )
+    parents = {c.get("parent") for c in cells}  # ids that have children
     for c in cells:
         cid, parent = c.get("id"), c.get("parent")
         is_v, is_e = c.get("vertex") == "1", c.get("edge") == "1"
         if parent is not None and parent not in ids:
-            errors.append(diag(
-                "E-BAD-PARENT", "error", cid,
-                f"cell {cid!r} parent {parent!r} does not exist",
-                "add the parent container or repoint parent= at an existing cell"))
+            errors.append(
+                diag(
+                    "E-BAD-PARENT",
+                    "error",
+                    cid,
+                    f"cell {cid!r} parent {parent!r} does not exist",
+                    "add the parent container or repoint parent= at an existing cell",
+                )
+            )
         for end in ("source", "target"):
             ref = c.get(end)
             if ref and ref not in ids:
-                errors.append(diag(
-                    "E-DANGLING-END", "error", cid,
-                    f"edge {cid!r} {end} {ref!r} does not exist",
-                    "add the referenced cell or correct/remove the edge endpoint"))
+                errors.append(
+                    diag(
+                        "E-DANGLING-END",
+                        "error",
+                        cid,
+                        f"edge {cid!r} {end} {ref!r} does not exist",
+                        "add the referenced cell or correct/remove the edge endpoint",
+                    )
+                )
         if (is_v or is_e) and cid in RESERVED:
-            errors.append(diag(
-                "E-RESERVED-ID", "error", cid,
-                f"cell {cid!r} reuses reserved id 0/1",
-                "use any other id (draw.io reserves 0/1 for the graph root)"))
+            errors.append(
+                diag(
+                    "E-RESERVED-ID",
+                    "error",
+                    cid,
+                    f"cell {cid!r} reuses reserved id 0/1",
+                    "use any other id (draw.io reserves 0/1 for the graph root)",
+                )
+            )
         if is_v and not is_edge_label(c):
             r = rect(c)
-            if r is None or any(v != v for v in r):       # None or NaN
-                errors.append(diag(
-                    "E-GEOMETRY", "error", cid,
-                    f"vertex {cid!r} has missing/invalid geometry",
-                    "add an <mxGeometry> with numeric x, y, width, height"))
+            if r is None or any(v != v for v in r):  # None or NaN
+                errors.append(
+                    diag(
+                        "E-GEOMETRY",
+                        "error",
+                        cid,
+                        f"vertex {cid!r} has missing/invalid geometry",
+                        "add an <mxGeometry> with numeric x, y, width, height",
+                    )
+                )
             else:
                 x, y, w, h = r
                 if w <= 0 or h <= 0:
-                    warns.append(diag(
-                        "W-SIZE", "warning", cid,
-                        f"vertex {cid!r} non-positive size {w:g}x{h:g}",
-                        "set width/height to positive values"))
+                    warns.append(
+                        diag(
+                            "W-SIZE",
+                            "warning",
+                            cid,
+                            f"vertex {cid!r} non-positive size {w:g}x{h:g}",
+                            "set width/height to positive values",
+                        )
+                    )
                 if x < 0 or y < 0:
-                    warns.append(diag(
-                        "W-POSITION", "warning", cid,
-                        f"vertex {cid!r} negative position ({x:g},{y:g})",
-                        "shift the vertex into the positive quadrant "
-                        "(the draw.io canvas starts at 0,0)"))
+                    warns.append(
+                        diag(
+                            "W-POSITION",
+                            "warning",
+                            cid,
+                            f"vertex {cid!r} negative position ({x:g},{y:g})",
+                            "shift the vertex into the positive quadrant "
+                            "(the draw.io canvas starts at 0,0)",
+                        )
+                    )
     # Sibling overlap: only leaf vertices (containers legitimately wrap children).
-    boxes = [(c.get("id"), c.get("parent"), rect(c)) for c in cells
-             if c.get("vertex") == "1" and c.get("id") not in parents and rect(c)
-             and not any(v != v for v in rect(c))]
+    boxes = [
+        (c.get("id"), c.get("parent"), rect(c))
+        for c in cells
+        if c.get("vertex") == "1"
+        and c.get("id") not in parents
+        and rect(c)
+        and not any(v != v for v in rect(c))
+    ]
     for i in range(len(boxes)):
         for j in range(i + 1, len(boxes)):
             (ia, pa, ra), (ib, pb, rb) = boxes[i], boxes[j]
             if pa == pb and overlap(ra, rb):
-                warns.append(diag(
-                    "W-OVERLAP", "warning", f"{ia},{ib}",
-                    f"vertices {ia!r} and {ib!r} overlap",
-                    "move the siblings apart or nest one inside the other"))
+                warns.append(
+                    diag(
+                        "W-OVERLAP",
+                        "warning",
+                        f"{ia},{ib}",
+                        f"vertices {ia!r} and {ib!r} overlap",
+                        "move the siblings apart or nest one inside the other",
+                    )
+                )
     warns += geometry_warnings(cells, ids, parents)
     return errors, warns
 
@@ -361,14 +466,24 @@ def render(d, severity):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Lint a .drawio file for structural errors.")
+    ap = argparse.ArgumentParser(
+        description="Lint a .drawio file for structural errors."
+    )
     ap.add_argument("file")
-    ap.add_argument("--strict", action="store_true", help="treat warnings as failure too")
-    ap.add_argument("--json", action="store_true",
-                    help="emit findings as structured JSON instead of prose lines")
-    ap.add_argument("--score", action="store_true",
-                    help="also print a readability score (lower is better) — "
-                         "useful for comparing layout variants of the same graph")
+    ap.add_argument(
+        "--strict", action="store_true", help="treat warnings as failure too"
+    )
+    ap.add_argument(
+        "--json",
+        action="store_true",
+        help="emit findings as structured JSON instead of prose lines",
+    )
+    ap.add_argument(
+        "--score",
+        action="store_true",
+        help="also print a readability score (lower is better) — "
+        "useful for comparing layout variants of the same graph",
+    )
     args = ap.parse_args()
     try:
         tree = ET.parse(args.file)
@@ -381,8 +496,16 @@ def main():
         errors += e
         warns += w
     if args.json:
-        print(json.dumps({"errors": len(errors), "warnings": len(warns),
-                          "findings": errors + warns}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "errors": len(errors),
+                    "warnings": len(warns),
+                    "findings": errors + warns,
+                },
+                indent=2,
+            )
+        )
     else:
         for w in warns:
             print(render(w, "warning"))
@@ -396,8 +519,10 @@ def main():
         through = sum(1 for m in lines if "routes through" in m)
         cross = sum(1 for m in lines if " cross" in m)
         olap = sum(1 for m in lines if " overlap" in m)
-        print(f"score: {20 * through + 10 * cross + 5 * olap} "
-              f"({through} through-vertex, {cross} crossings, {olap} overlaps)")
+        print(
+            f"score: {20 * through + 10 * cross + 5 * olap} "
+            f"({through} through-vertex, {cross} crossings, {olap} overlaps)"
+        )
     if errors or (args.strict and warns):
         sys.exit(1)
 
